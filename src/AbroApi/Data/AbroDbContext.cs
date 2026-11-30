@@ -15,12 +15,19 @@ public class AbroDbContext(DbContextOptions<AbroDbContext> options) : DbContext(
     public DbSet<Trip> Trips => Set<Trip>();
     public DbSet<TripRequest> TripRequests => Set<TripRequest>();
     public DbSet<TripImage> TripImages => Set<TripImage>();
+    public DbSet<UserImage> UserImages => Set<UserImage>();
     public DbSet<IdVerification> IdVerifications => Set<IdVerification>();
     public DbSet<UserNotification> Notifications => Set<UserNotification>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
         b.HasPostgresExtension("postgis");
+
+        b.Entity<UserImage>(e =>
+        {
+            e.HasKey(i => i.UserId);
+            e.HasOne<User>().WithOne().HasForeignKey<UserImage>(i => i.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         b.Entity<User>(e =>
         {

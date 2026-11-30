@@ -510,6 +510,27 @@ namespace AbroApi.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("AbroApi.Data.UserImage", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<byte[]>("Data")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserImages");
+                });
+
             modelBuilder.Entity("AbroApi.Data.UserNotification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -653,6 +674,15 @@ namespace AbroApi.Migrations
                     b.Navigation("Trip");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("AbroApi.Data.UserImage", b =>
+                {
+                    b.HasOne("AbroApi.Data.User", null)
+                        .WithOne()
+                        .HasForeignKey("AbroApi.Data.UserImage", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("AbroApi.Data.Ride", b =>

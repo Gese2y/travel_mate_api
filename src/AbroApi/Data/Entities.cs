@@ -21,6 +21,17 @@ public class User
     public DateTime? LocationUpdatedAt { get; set; }
 }
 
+/// The profile photo, kept apart from [User] so loading a user never pulls
+/// image bytes. Same idea (and same TODO to move to object storage) as
+/// [TripImage].
+public class UserImage
+{
+    public Guid UserId { get; set; }
+    public string ContentType { get; set; } = "image/jpeg";
+    public byte[] Data { get; set; } = [];
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public class OtpCode
 {
     public Guid Id { get; set; } = Guid.NewGuid();
