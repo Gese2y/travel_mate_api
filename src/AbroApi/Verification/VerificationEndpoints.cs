@@ -1,6 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
-using System.Text;
 using AbroApi.Common;
 using AbroApi.Data;
 using AbroApi.Notifications;
@@ -94,15 +92,8 @@ public static class VerificationEndpoints
 
     // ---- admin review (used by the admin site) ------------------------------
 
-    private static bool IsAdmin(HttpContext http, IConfiguration cfg)
-    {
-        var key = cfg["Admin:Key"];
-        if (string.IsNullOrWhiteSpace(key)) return false;
-        var sent = http.Request.Headers["X-Admin-Key"].ToString();
-        return CryptographicOperations.FixedTimeEquals(
-            SHA256.HashData(Encoding.UTF8.GetBytes(sent)),
-            SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-    }
+    private static bool IsAdmin(HttpContext http, IConfiguration cfg) =>
+        Admin.AdminEndpoints.IsAdmin(http, cfg);
 
     private static void MapAdmin(IEndpointRouteBuilder app)
     {
@@ -165,7 +156,7 @@ public static class VerificationEndpoints
             await db.SaveChangesAsync(ct);
 
             if (body.Status == "approved")
-                await notifier.SendAsync(v.UserId, "id_approved", "ID verified ✅",
+                await notifier.SendAsync(v.UserId, "id_approved", "ID verified",
                     "You can now offer rides and organise trips.", "/home", ct);
             else
                 await notifier.SendAsync(v.UserId, "id_rejected", "ID needs another try",

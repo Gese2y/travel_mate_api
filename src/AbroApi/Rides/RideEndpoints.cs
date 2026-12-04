@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AbroApi.Admin;
 using AbroApi.Common;
 using AbroApi.Data;
 using AbroApi.Notifications;
@@ -22,16 +23,16 @@ public static class RideEndpoints
         .Include(r => r.Driver).Include(r => r.Stops)
         .Include(r => r.CostItems).Include(r => r.Requests);
 
-    /// Tells people who were recently within [Notifications:NearbyRideRadiusKm]
-    /// (default 30) of a pickup point that a new ride is on offer. Never throws:
+    /// Tells people who were recently within the nearby radius (admin Settings,
+    /// default 30 km) of a pickup point that a new ride is on offer. Never throws:
     /// the ride is already saved, so a failure here must not fail the request.
     private static async Task NotifyNearbyAsync(
-        Ride ride, User driver, AbroDbContext db, IConfiguration cfg,
+        Ride ride, User driver, AbroDbContext db, SystemSettings settings,
         INotifier notifier, CancellationToken ct)
     {
         try
         {
-            var metres = cfg.GetValue("Notifications:NearbyRideRadiusKm", 30.0) * 1000;
+            var metres = (await settings.GetAsync(ct)).NearbyRideRadiusKm * 1000;
             var recent = DateTime.UtcNow.AddDays(-7);
             var ids = new HashSet<Guid>();
             foreach (var stop in ride.Stops.Where(s => s.Kind != StopKind.DropOff))
@@ -136,16 +137,17 @@ public static class RideEndpoints
 
         g.MapPost("/", async (
             CreateRideRequest req, ClaimsPrincipal p, AbroDbContext db,
-            IConfiguration cfg, INotifier notifier, CancellationToken ct) =>
+            SystemSettings settings, INotifier notifier, CancellationToken ct) =>
         {
             var me = await db.Users.FindAsync([Me(p)], ct);
             if (me is null) return ApiError.Result(401, "unauthorized", "Please sign in again.");
-            if (cfg.GetValue("Rules:RequireIdVerification", true) && me.IdStatus != "approved")
+            if ((await settings.GetAsync(ct)).RequireIdVerification && me.IdStatus != "approved")
                 return ApiError.Result(403, "id_verification_required",
                     "Verify your ID to offer rides.");
 
-            if (req.SeatsTotal is < 1 or > 4)
-                return ApiError.Validation("seatsTotal", "Seats must be between 1 and 4.");
+            var maxSeats = (await settings.GetAsync(ct)).MaxSeatsPerRide;
+            if (req.SeatsTotal < 1 || req.SeatsTotal > maxSeats)
+                return ApiError.Validation("seatsTotal", $"Seats must be between 1 and {maxSeats}.");
             if (string.IsNullOrWhiteSpace(req.Car))
                 return ApiError.Validation("car", "Car is required.");
             if (req.DepartureAt <= DateTime.UtcNow)
@@ -177,7 +179,7 @@ public static class RideEndpoints
             db.Rides.Add(ride);
             await db.SaveChangesAsync(ct);
             ride.Driver = me;
-            await NotifyNearbyAsync(ride, me, db, cfg, notifier, ct);
+            await NotifyNearbyAsync(ride, me, db, settings, notifier, ct);
             return Results.Created($"/api/v1/rides/{ride.Id}", RideMapper.ToDto(ride, me.Id));
         });
 
@@ -267,7 +269,7 @@ public static class RideEndpoints
             if (q.Status == RequestStatus.Accepted)
             {
                 var pickup = ride.Stops.FirstOrDefault(s => s.Order == q.PickupStopOrder)?.Name ?? "your pickup";
-                await notifier.SendAsync(q.UserId, "seat_accepted", "Seat accepted ✅",
+                await notifier.SendAsync(q.UserId, "seat_accepted", "Seat accepted",
                     $"{Who(ride.Driver)} accepted your seat. Pickup: {pickup}.",
                     $"/rides/{ride.Id}", ct);
             }

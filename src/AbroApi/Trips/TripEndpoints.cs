@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using AbroApi.Admin;
 using AbroApi.Common;
 using AbroApi.Data;
 using AbroApi.Notifications;
@@ -72,11 +73,11 @@ public static class TripEndpoints
 
         g.MapPost("/", async (
             CreateTripRequest req, ClaimsPrincipal p, AbroDbContext db,
-            IConfiguration cfg, CancellationToken ct) =>
+            SystemSettings settings, CancellationToken ct) =>
         {
             var me = await db.Users.FindAsync([Me(p)], ct);
             if (me is null) return ApiError.Result(401, "unauthorized", "Please sign in again.");
-            if (cfg.GetValue("Rules:RequireIdVerification", true) && me.IdStatus != "approved")
+            if ((await settings.GetAsync(ct)).RequireIdVerification && me.IdStatus != "approved")
                 return ApiError.Result(403, "id_verification_required", "Verify your ID to organise trips.");
 
             if (string.IsNullOrWhiteSpace(req.Title)) return ApiError.Validation("title", "Give the trip a name.");
@@ -86,7 +87,9 @@ public static class TripEndpoints
             if (req.LeavesAt <= DateTime.UtcNow) return ApiError.Validation("leavesAt", "Leaving time must be in the future.");
             if (req.BackAt < req.LeavesAt) return ApiError.Validation("backAt", "Back time must be after leaving.");
             if (req.PricePerPerson <= 0) return ApiError.Validation("pricePerPerson", "Enter a cost.");
-            if (req.Capacity is < 2 or > 50) return ApiError.Validation("capacity", "Between 2 and 50 people.");
+            var maxPeople = (await settings.GetAsync(ct)).MaxTripCapacity;
+            if (req.Capacity < 2 || req.Capacity > maxPeople)
+                return ApiError.Validation("capacity", $"Between 2 and {maxPeople} people.");
             var policy = req.JoinPolicy ?? "approve";
             if (policy is not ("approve" or "inviteOnly")) return ApiError.Validation("joinPolicy", "Use approve or inviteOnly.");
             var included = req.Included is { Count: > 0 }
@@ -211,7 +214,7 @@ public static class TripEndpoints
             q.Status = body.Status;
             await db.SaveChangesAsync(ct);
             if (q.Status == RequestStatus.Accepted)
-                await notifier.SendAsync(q.UserId, "trip_accepted", "You’re in! ✅",
+                await notifier.SendAsync(q.UserId, "trip_accepted", "You’re in!",
                     $"{NameOf(t.Organiser)} accepted you on “{t.Title}”. Meet at {t.MeetingPoint}.",
                     $"/trips/{t.Id}", ct);
             else

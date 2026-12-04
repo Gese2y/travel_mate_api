@@ -18,6 +18,9 @@ public class AbroDbContext(DbContextOptions<AbroDbContext> options) : DbContext(
     public DbSet<UserImage> UserImages => Set<UserImage>();
     public DbSet<IdVerification> IdVerifications => Set<IdVerification>();
     public DbSet<UserNotification> Notifications => Set<UserNotification>();
+    public DbSet<AppSetting> AppSettings => Set<AppSetting>();
+    public DbSet<AdminAction> AdminActions => Set<AdminAction>();
+    public DbSet<AdminUser> AdminUsers => Set<AdminUser>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -89,6 +92,28 @@ public class AbroDbContext(DbContextOptions<AbroDbContext> options) : DbContext(
             e.Property(v => v.DocType).HasMaxLength(20);
             e.Property(v => v.Status).HasMaxLength(10);
             e.Property(v => v.Reason).HasMaxLength(300);
+        });
+
+        b.Entity<User>(e => e.Property(u => u.SuspendedReason).HasMaxLength(300));
+        b.Entity<AppSetting>(e =>
+        {
+            e.HasKey(s => s.Key);
+            e.Property(s => s.Key).HasMaxLength(64);
+        });
+        b.Entity<AdminAction>(e =>
+        {
+            e.HasIndex(a => a.At);
+            e.Property(a => a.Action).HasMaxLength(40);
+            e.Property(a => a.TargetType).HasMaxLength(20);
+            e.Property(a => a.Summary).HasMaxLength(500);
+        });
+        b.Entity<AdminUser>(e =>
+        {
+            e.HasIndex(a => a.Email).IsUnique();
+            e.Property(a => a.Email).HasMaxLength(120);
+            e.Property(a => a.Name).HasMaxLength(80);
+            e.Property(a => a.Role).HasMaxLength(20);
+            e.Property(a => a.PasswordHash).HasMaxLength(200);
         });
     }
 }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using AbroApi.Admin;
 using AbroApi.Common;
 using AbroApi.Data;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +17,9 @@ public static partial class AuthEndpoints
     // Ethiopian mobile numbers: +251 then 9 or 7, then 8 digits.
     [GeneratedRegex(@"^\+251[79]\d{8}$")]
     private static partial Regex PhoneRegex();
+
+    private static IResult Suspended() => ApiError.Result(403, "account_suspended",
+        "This account is suspended. Contact TravelMate support if you think this is a mistake.");
 
     public static void MapAuth(this IEndpointRouteBuilder app)
     {
@@ -53,7 +57,7 @@ public static partial class AuthEndpoints
 
         g.MapPost("/otp/verify", async (
             VerifyOtpRequest req, AbroDbContext db, TokenService tokens,
-            IOptions<OtpOptions> opts, CancellationToken ct) =>
+            IOptions<OtpOptions> opts, SystemSettings settings, CancellationToken ct) =>
         {
             var o = opts.Value;
             var otp = await db.OtpCodes
@@ -74,6 +78,17 @@ public static partial class AuthEndpoints
 
             var user = await db.Users.FirstOrDefaultAsync(u => u.Phone == req.Phone, ct);
             var isNew = user is null;
+            if (user?.SuspendedAt is not null)
+            {
+                await db.SaveChangesAsync(ct);
+                return Suspended();
+            }
+            if (isNew && !(await settings.GetAsync(ct)).SignupsOpen)
+            {
+                await db.SaveChangesAsync(ct);
+                return ApiError.Result(403, "signups_closed",
+                    "TravelMate is not accepting new accounts right now. Please try again later.");
+            }
             if (user is null)
             {
                 user = new User { Phone = req.Phone };
@@ -100,6 +115,11 @@ public static partial class AuthEndpoints
             var user = await db.Users.FindAsync([stored.UserId], ct);
             if (user is null)
                 return ApiError.Result(401, "unauthorized", "Please sign in again.");
+            if (user.SuspendedAt is not null)
+            {
+                await db.SaveChangesAsync(ct);
+                return Suspended();
+            }
 
             var pair = await tokens.IssueAsync(user, ct);
             return Results.Ok(new

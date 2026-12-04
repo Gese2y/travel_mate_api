@@ -1,3 +1,4 @@
+using AbroApi.Admin;
 using AbroApi.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,13 +16,15 @@ public interface INotifier
         string body, string route, CancellationToken ct = default);
 }
 
-public class Notifier(AbroDbContext db, PushSender push, ILogger<Notifier> log) : INotifier
+public class Notifier(AbroDbContext db, PushSender push, SystemSettings settings, ILogger<Notifier> log) : INotifier
 {
     public async Task SendAsync(Guid userId, string kind, string title, string body,
         string route, CancellationToken ct = default)
     {
         try
         {
+            // Switched off on the admin site's Settings page.
+            if (!await settings.AllowsAsync(kind, ct)) return;
             db.Notifications.Add(new UserNotification
             {
                 UserId = userId, Kind = kind, Title = title, Body = body, Route = route,
@@ -49,6 +52,7 @@ public class Notifier(AbroDbContext db, PushSender push, ILogger<Notifier> log) 
         if (userIds.Count == 0) return;
         try
         {
+            if (!await settings.AllowsAsync(kind, ct)) return;
             db.Notifications.AddRange(userIds.Select(id => new UserNotification
             {
                 UserId = id, Kind = kind, Title = title, Body = body, Route = route,

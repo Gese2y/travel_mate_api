@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using System.Text;
+using AbroApi.Admin;
 using AbroApi.Auth;
 using AbroApi.Common;
 using AbroApi.Data;
@@ -25,6 +27,7 @@ builder.Services.AddScoped<TokenService>();
 builder.Services.AddSingleton<PushSender>();
 builder.Services.AddScoped<INotifier, Notifier>();
 builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
+builder.Services.AddSingleton<SystemSettings>();
 
 var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
 if (jwt.Key.Length < 32)
@@ -32,12 +35,29 @@ if (jwt.Key.Length < 32)
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o => o.TokenValidationParameters = new TokenValidationParameters
+    .AddJwtBearer(o =>
     {
-        ValidIssuer = jwt.Issuer,
-        ValidAudience = jwt.Audience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
-        ClockSkew = TimeSpan.FromSeconds(30),
+        o.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidIssuer = jwt.Issuer,
+            ValidAudience = jwt.Audience,
+            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.Key)),
+            ClockSkew = TimeSpan.FromSeconds(30),
+        };
+        // A suspended user's access token stops working straight away, not
+        // only when it expires.
+        o.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                var sub = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                          ?? ctx.Principal?.FindFirstValue("sub");
+                if (!Guid.TryParse(sub, out var id)) return;
+                var db = ctx.HttpContext.RequestServices.GetRequiredService<AbroDbContext>();
+                if (await db.Users.AnyAsync(u => u.Id == id && u.SuspendedAt != null))
+                    ctx.Fail("Account suspended.");
+            },
+        };
     });
 builder.Services.AddAuthorization();
 builder.Services.AddEndpointsApiExplorer();
@@ -68,11 +88,35 @@ if (config.GetValue("Database:MigrateOnStartup", false))
     scope.ServiceProvider.GetRequiredService<AbroDbContext>().Database.Migrate();
 }
 
+{
+    using var scope = app.Services.CreateScope();
+    await AdminAccounts.SeedSuperAdminAsync(
+        scope.ServiceProvider.GetRequiredService<AbroDbContext>(), config, app.Logger);
+}
+
 if (app.Environment.IsDevelopment())
 {
     using var scope = app.Services.CreateScope();
     await DevSeed.RunAsync(scope.ServiceProvider.GetRequiredService<AbroDbContext>());
 }
+
+// Maintenance mode (set from the admin site) closes the app API but leaves
+// health, Swagger and the admin endpoints working.
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api/v1") &&
+        !ctx.Request.Path.StartsWithSegments("/api/v1/app/config"))
+    {
+        var s = await ctx.RequestServices.GetRequiredService<SystemSettings>().GetAsync(ctx.RequestAborted);
+        if (s.MaintenanceMode)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await ctx.Response.WriteAsJsonAsync(new ApiError("maintenance", s.MaintenanceMessage));
+            return;
+        }
+    }
+    await next();
+});
 
 app.UseSwagger();
 app.UseSwaggerUI();
@@ -87,6 +131,7 @@ app.MapRides();
 app.MapNotifications();
 app.MapTrips();
 app.MapVerification();
+app.MapAdmin();
 
 app.Run();
 
