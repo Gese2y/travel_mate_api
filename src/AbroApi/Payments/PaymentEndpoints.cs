@@ -24,6 +24,10 @@ public static class PaymentEndpoints
         }
     }
 
+    /// Whether the mock telebirr is registered (see [AddPayments]).
+    public static bool MockEnabled(IEndpointRouteBuilder app) =>
+        app.ServiceProvider.GetService<MockTelebirrProvider>() is not null;
+
     public static void MapPayments(this IEndpointRouteBuilder app, IHostEnvironment env)
     {
         // Providers call this; there is no user. The provider's signature and
@@ -44,9 +48,11 @@ public static class PaymentEndpoints
                 : Results.Ok(new { outcome = result.Outcome.ToString().ToLowerInvariant() });
         }).AllowAnonymous().WithTags("Payments");
 
-        if (!env.IsDevelopment()) return;
+        // Only where the mock telebirr runs: Development, or a test deployment
+        // that turned on Payments:Mock:Enabled. Never with real payments only.
+        if (!MockEnabled(app)) return;
 
-        // Development: act as a passenger paying a seat through the mock
+        // Act as a passenger paying a seat through the mock
         // telebirr. Goes through the same signed callback and verifier as a
         // real payment. Amount, recipient and reference can be overridden to
         // try the failure cases.

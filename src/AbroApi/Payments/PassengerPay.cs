@@ -44,11 +44,11 @@ public static partial class PassengerPay
             return Results.Ok(charge);
         });
 
-        if (!env.IsDevelopment()) return;
+        if (!PaymentEndpoints.MockEnabled(app)) return;
 
-        // Development: pay through the mock telebirr as this passenger. The
-        // payment goes through the same signed callback and verifier as a
-        // real one.
+        // Where the mock telebirr runs (Development, or a test deployment with
+        // Payments:Mock:Enabled): pay as this passenger. The payment goes
+        // through the same signed callback and verifier as a real one.
         app.MapPost("/api/v1/dev/pay/{reference}", async (
             string reference, ClaimsPrincipal user, AbroDbContext db, MockTelebirrProvider mock,
             PaymentVerifier verifier, CancellationToken ct) =>
