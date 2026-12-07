@@ -17,7 +17,7 @@ public record PasswordChange(string? CurrentPassword, string? NewPassword);
 /// Everything the admin site (travel_mate_admin) needs beyond ID review:
 /// dashboard stats, user management, ride/trip moderation, broadcasts and
 /// runtime system settings. Every route needs the X-Admin-Key header.
-public static class AdminEndpoints
+public static partial class AdminEndpoints
 {
     // Addis Ababa is UTC+3 all year.
     private static readonly TimeSpan Addis = TimeSpan.FromHours(3);
@@ -78,6 +78,7 @@ public static class AdminEndpoints
         MapRides(g);
         MapTrips(g);
         MapSystem(g);
+        MapTaxi(g);
     }
 
     // ---- dashboard ----------------------------------------------------------

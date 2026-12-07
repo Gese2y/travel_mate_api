@@ -5,8 +5,10 @@ using AbroApi.Auth;
 using AbroApi.Common;
 using AbroApi.Data;
 using AbroApi.Dev;
+using AbroApi.Driver;
 using AbroApi.Me;
 using AbroApi.Notifications;
+using AbroApi.Payments;
 using AbroApi.Rides;
 using AbroApi.Trips;
 using AbroApi.Verification;
@@ -28,6 +30,7 @@ builder.Services.AddSingleton<PushSender>();
 builder.Services.AddScoped<INotifier, Notifier>();
 builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
 builder.Services.AddSingleton<SystemSettings>();
+builder.Services.AddPayments(config, builder.Environment);
 
 var jwt = config.GetSection("Jwt").Get<JwtOptions>() ?? new JwtOptions();
 if (jwt.Key.Length < 32)
@@ -132,6 +135,9 @@ app.MapNotifications();
 app.MapTrips();
 app.MapVerification();
 app.MapAdmin();
+app.MapDriver();
+app.MapPayments(app.Environment);
+app.MapPassengerPay(app.Environment);
 
 app.Run();
 

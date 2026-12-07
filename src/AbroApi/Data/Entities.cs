@@ -23,6 +23,16 @@ public class User
     /// rides nearby. Rounded to ~100 m before it is stored.
     public NetTopologySuite.Geometries.Point? LastLocation { get; set; }
     public DateTime? LocationUpdatedAt { get; set; }
+
+    /// passenger | driver. Drivers also get every passenger feature.
+    public string Role { get; set; } = "passenger";
+
+    /// Where passengers pay a driver (shown in each seat's QR code).
+    public string? PayTelebirr { get; set; }
+    public string? PayBankName { get; set; }
+    public string? PayBankAccount { get; set; }
+    public string? PayAccountName { get; set; }
+    public string? VehiclePlate { get; set; }
 }
 
 /// The profile photo, kept apart from [User] so loading a user never pulls

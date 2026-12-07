@@ -21,6 +21,11 @@ public class AbroDbContext(DbContextOptions<AbroDbContext> options) : DbContext(
     public DbSet<AppSetting> AppSettings => Set<AppSetting>();
     public DbSet<AdminAction> AdminActions => Set<AdminAction>();
     public DbSet<AdminUser> AdminUsers => Set<AdminUser>();
+    public DbSet<DriverTrip> DriverTrips => Set<DriverTrip>();
+    public DbSet<DriverSeat> DriverSeats => Set<DriverSeat>();
+    public DbSet<Vehicle> Vehicles => Set<Vehicle>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<PaymentEvent> PaymentEvents => Set<PaymentEvent>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -106,6 +111,67 @@ public class AbroDbContext(DbContextOptions<AbroDbContext> options) : DbContext(
             e.Property(a => a.Action).HasMaxLength(40);
             e.Property(a => a.TargetType).HasMaxLength(20);
             e.Property(a => a.Summary).HasMaxLength(500);
+        });
+        b.Entity<User>(e =>
+        {
+            e.Property(u => u.Role).HasMaxLength(20).HasDefaultValue("passenger");
+            e.Property(u => u.PayTelebirr).HasMaxLength(20);
+            e.Property(u => u.PayBankName).HasMaxLength(60);
+            e.Property(u => u.PayBankAccount).HasMaxLength(40);
+            e.Property(u => u.PayAccountName).HasMaxLength(80);
+            e.Property(u => u.VehiclePlate).HasMaxLength(20);
+        });
+        b.Entity<DriverTrip>(e =>
+        {
+            e.HasOne<User>().WithMany().HasForeignKey(t => t.DriverId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(t => new { t.DriverId, t.CreatedAt });
+            e.Property(t => t.From).HasMaxLength(80);
+            e.Property(t => t.To).HasMaxLength(80);
+            e.Property(t => t.Status).HasMaxLength(20);
+            e.Property(t => t.Mode).HasMaxLength(20).HasDefaultValue("minibus");
+            e.HasOne<Vehicle>().WithMany().HasForeignKey(t => t.VehicleId).OnDelete(DeleteBehavior.SetNull);
+            e.HasMany(t => t.Seats).WithOne().HasForeignKey(s => s.TripId).OnDelete(DeleteBehavior.Cascade);
+        });
+        b.Entity<DriverSeat>(e =>
+        {
+            e.HasKey(s => new { s.TripId, s.Number });
+            e.Property(s => s.Method).HasMaxLength(20);
+            e.Property(s => s.Label).HasMaxLength(60);
+            e.Property(s => s.Status).HasMaxLength(20).HasDefaultValue(SeatStatus.Pending);
+            e.HasOne<PaymentTransaction>().WithMany().HasForeignKey(s => s.PaymentId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+        b.Entity<Vehicle>(e =>
+        {
+            e.HasOne<User>().WithMany().HasForeignKey(v => v.DriverId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(v => v.DriverId);
+            e.Property(v => v.Plate).HasMaxLength(20);
+            e.Property(v => v.Kind).HasMaxLength(20);
+        });
+        b.Entity<PaymentTransaction>(e =>
+        {
+            // The same provider transaction is processed once, ever.
+            e.HasIndex(x => new { x.Provider, x.ProviderRef }).IsUnique();
+            e.HasIndex(x => new { x.DriverId, x.ReceivedAt });
+            e.HasIndex(x => new { x.Status, x.ReceivedAt });
+            e.HasIndex(x => new { x.TripId, x.SeatNumber });
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.DriverId).OnDelete(DeleteBehavior.SetNull);
+            e.Property(x => x.Provider).HasMaxLength(30);
+            e.Property(x => x.ProviderRef).HasMaxLength(100);
+            e.Property(x => x.OrderRef).HasMaxLength(40);
+            e.Property(x => x.Recipient).HasMaxLength(40);
+            e.Property(x => x.Payer).HasMaxLength(40);
+            e.Property(x => x.Status).HasMaxLength(20);
+            e.Property(x => x.Reason).HasMaxLength(200);
+            e.Property(x => x.MatchedBy).HasMaxLength(20);
+        });
+        b.Entity<PaymentEvent>(e =>
+        {
+            e.HasIndex(x => x.TransactionId);
+            e.HasIndex(x => new { x.DriverId, x.At });
+            e.Property(x => x.Kind).HasMaxLength(30);
+            e.Property(x => x.Actor).HasMaxLength(60);
+            e.Property(x => x.Detail).HasMaxLength(500);
         });
         b.Entity<AdminUser>(e =>
         {

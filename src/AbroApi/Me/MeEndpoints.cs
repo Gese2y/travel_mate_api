@@ -9,7 +9,13 @@ namespace AbroApi.Me;
 public record LocationRequest(double Lat, double Lng);
 
 public record UpdateProfileRequest(
-    string FirstName, string LastName, string? Area, List<string>? Interests);
+    string FirstName, string LastName, string? Area, List<string>? Interests, string? Role);
+
+public record RoleRequest(string Role);
+
+public record DriverDetailsRequest(
+    string? PayTelebirr, string? PayBankName, string? PayBankAccount, string? PayAccountName,
+    string? VehiclePlate);
 
 public static class MeEndpoints
 {
@@ -106,10 +112,59 @@ public static class MeEndpoints
             user.LastName = req.LastName.Trim();
             user.Area = req.Area?.Trim() ?? "";
             user.Interests = req.Interests ?? [];
+            if (req.Role is not null)
+            {
+                if (!Roles.Contains(req.Role)) return ApiError.Validation("role", "Role must be passenger or driver.");
+                user.Role = req.Role;
+            }
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(Dto(user));
+        });
+
+        // Switch between passenger and driver. Drivers keep every passenger feature.
+        g.MapPut("/role", async (
+            RoleRequest req, ClaimsPrincipal p, AbroDbContext db, CancellationToken ct) =>
+        {
+            if (!Roles.Contains(req.Role)) return ApiError.Validation("role", "Role must be passenger or driver.");
+            var user = await db.Users.FindAsync([UserId(p)], ct);
+            if (user is null) return ApiError.Result(404, "not_found", "User not found.");
+            user.Role = req.Role;
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(Dto(user));
+        });
+
+        // Where passengers pay the driver; shown in each seat's QR code.
+        g.MapPut("/driver", async (
+            DriverDetailsRequest req, ClaimsPrincipal p, AbroDbContext db, CancellationToken ct) =>
+        {
+            var user = await db.Users.FindAsync([UserId(p)], ct);
+            if (user is null) return ApiError.Result(404, "not_found", "User not found.");
+
+            static string? Clean(string? s, int max) =>
+                (s ?? "").Trim() is { Length: > 0 } t ? t[..Math.Min(t.Length, max)] : null;
+            var telebirr = Clean(req.PayTelebirr, 20)?.Replace(" ", "");
+            if (telebirr is not null && !System.Text.RegularExpressions.Regex.IsMatch(telebirr, @"^(\+251|0)?[79]\d{8}$"))
+                return ApiError.Validation("payTelebirr", "Enter a valid Ethiopian mobile number.");
+            var bank = Clean(req.PayBankName, 60);
+            var account = Clean(req.PayBankAccount, 40)?.Replace(" ", "");
+            if ((bank is null) != (account is null))
+                return ApiError.Validation("payBankAccount", "Add both the bank name and the account number.");
+            if (account is not null && !account.All(char.IsDigit))
+                return ApiError.Validation("payBankAccount", "Account numbers have digits only.");
+            if (telebirr is null && account is null)
+                return ApiError.Validation("payTelebirr", "Add a telebirr number or a bank account.");
+
+            user.PayTelebirr = telebirr;
+            user.PayBankName = bank;
+            user.PayBankAccount = account;
+            user.PayAccountName = Clean(req.PayAccountName, 80);
+            user.VehiclePlate = Clean(req.VehiclePlate, 20)?.ToUpperInvariant();
             await db.SaveChangesAsync(ct);
             return Results.Ok(Dto(user));
         });
     }
+
+    private static readonly HashSet<string> Roles = ["passenger", "driver"];
 
     private static Guid UserId(ClaimsPrincipal p) =>
         Guid.Parse(p.FindFirstValue(ClaimTypes.NameIdentifier) ?? p.FindFirstValue("sub")!);
@@ -119,6 +174,11 @@ public static class MeEndpoints
         u.Id, u.FirstName, u.LastName, u.Phone, u.PhotoUrl, u.Area, u.Interests,
         PhoneVerified = true,
         u.IdStatus,
+        u.Role,
+        Driver = new
+        {
+            u.PayTelebirr, u.PayBankName, u.PayBankAccount, u.PayAccountName, u.VehiclePlate,
+        },
         Stats = new { Trips = 0, Rating = 0.0, Reviews = 0 }, // TODO: real stats
         JoinedAt = u.CreatedAt,
     };
