@@ -134,13 +134,21 @@ public static partial class DriverEndpoints
             var provider = providers.Default;
             if (provider is null)
                 return ApiError.Result(503, "payments_unavailable", "Digital payments aren't set up yet.");
-            var account = await db.Users.Where(u => u.Id == me).Select(u => u.PayTelebirr).FirstAsync(ct);
-            if (string.IsNullOrWhiteSpace(account))
+            var account = provider.PaysDriverDirectly
+                ? await PassengerPay.PayeeAsync(db, me, provider is MockTelebirrProvider, ct)
+                : "";
+            if (provider.PaysDriverDirectly && string.IsNullOrWhiteSpace(account))
                 return ApiError.Result(409, "no_account", "Add your telebirr number in Payment details first.");
-            var charge = await provider.CreateChargeAsync(new ChargeSpec(
-                PaymentVerifier.OrderRef(trip!.Id, number), seat.Fare, PaymentAccounts.Normalise(account),
-                $"{trip.From} → {trip.To}, seat {number}"), ct);
-            return Results.Ok(charge);
+            try
+            {
+                return Results.Ok(await provider.CreateChargeAsync(new ChargeSpec(
+                    PaymentVerifier.OrderRef(trip!.Id, number), seat.Fare, PaymentAccounts.Normalise(account),
+                    $"{trip.From} → {trip.To}, seat {number}"), ct));
+            }
+            catch (PaymentProviderException e)
+            {
+                return ApiError.Result(502, "provider_error", e.Message);
+            }
         });
     }
 }

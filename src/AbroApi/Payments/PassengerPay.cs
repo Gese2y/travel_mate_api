@@ -19,14 +19,18 @@ public static partial class PassengerPay
         var g = app.MapGroup("/api/v1/pay").WithTags("Pay").RequireAuthorization();
         var test = PaymentEndpoints.MockEnabled(app);
 
-        g.MapGet("/{reference}", async (string reference, AbroDbContext db, CancellationToken ct) =>
+        g.MapGet("/{reference}", async (
+            string reference, AbroDbContext db, PaymentProviders providers, CancellationToken ct) =>
         {
             var (seat, error) = await FindAsync(db, reference, ct);
-            return error ?? Results.Ok(await DtoAsync(db, seat!, test, ct));
+            // A gateway that collects for TravelMate (Chapa) needs nothing from the driver.
+            var anyDriver = test || providers.Default is { PaysDriverDirectly: false };
+            return error ?? Results.Ok(await DtoAsync(db, seat!, anyDriver, providers.Default?.Name, ct));
         });
 
         g.MapPost("/{reference}", async (
-            string reference, AbroDbContext db, PaymentProviders providers, CancellationToken ct) =>
+            string reference, ClaimsPrincipal user, AbroDbContext db, PaymentProviders providers,
+            CancellationToken ct) =>
         {
             var (seat, error) = await FindAsync(db, reference, ct);
             if (error is not null) return error;
@@ -35,13 +39,25 @@ public static partial class PassengerPay
             var provider = providers.Default;
             if (provider is null)
                 return ApiError.Result(503, "payments_unavailable", "Digital payments aren't set up yet.");
-            var account = await PayeeAsync(db, seat.Trip.DriverId, provider is MockTelebirrProvider, ct);
-            if (string.IsNullOrWhiteSpace(account))
+            var account = provider.PaysDriverDirectly
+                ? await PayeeAsync(db, seat.Trip.DriverId, provider is MockTelebirrProvider, ct)
+                : "";
+            if (provider.PaysDriverDirectly && string.IsNullOrWhiteSpace(account))
                 return ApiError.Result(409, "no_account", "This driver can't take telebirr payments yet.");
-            var charge = await provider.CreateChargeAsync(new ChargeSpec(
-                seat.Reference, seat.Seat.Fare, PaymentAccounts.Normalise(account),
-                $"{seat.Trip.From} → {seat.Trip.To}, seat {seat.Seat.Number}"), ct);
-            return Results.Ok(charge);
+            try
+            {
+                var me = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub")!);
+                var payer = await db.Users.Where(u => u.Id == me)
+                    .Select(u => new { u.FirstName, u.Phone }).FirstOrDefaultAsync(ct);
+                return Results.Ok(await provider.CreateChargeAsync(new ChargeSpec(
+                    seat.Reference, seat.Seat.Fare, PaymentAccounts.Normalise(account),
+                    $"{seat.Trip.From} → {seat.Trip.To}, seat {seat.Seat.Number}",
+                    payer?.FirstName, payer?.Phone), ct));
+            }
+            catch (PaymentProviderException e)
+            {
+                return ApiError.Result(502, "provider_error", e.Message);
+            }
         });
 
         if (!PaymentEndpoints.MockEnabled(app)) return;
@@ -104,7 +120,8 @@ public static partial class PassengerPay
         return driver.PayTelebirr;
     }
 
-    private static async Task<object> DtoAsync(AbroDbContext db, Found f, bool test, CancellationToken ct)
+    private static async Task<object> DtoAsync(
+        AbroDbContext db, Found f, bool anyDriver, string? provider, CancellationToken ct)
     {
         var driver = await db.Users.Where(u => u.Id == f.Trip.DriverId)
             .Select(u => new { u.FirstName, u.PayTelebirr }).FirstAsync(ct);
@@ -117,7 +134,9 @@ public static partial class PassengerPay
             Paid = SeatStatus.Settled(f.Seat.Status),
             // No name yet (profile unfinished): the app says "Your driver".
             DriverName = driver.FirstName is { Length: > 0 } n ? n : null, Plate = plate,
-            CanPay = test || !string.IsNullOrWhiteSpace(driver.PayTelebirr),
+            CanPay = provider is not null && (anyDriver || !string.IsNullOrWhiteSpace(driver.PayTelebirr)),
+            // How the passenger pays: "chapa" (hosted checkout) or "mock_telebirr".
+            Provider = provider,
         };
     }
 

@@ -52,6 +52,15 @@ public partial class PaymentVerifier(AbroDbContext db, INotifier notifier, ILogg
         return await RecordAsync(provider, notice, ct);
     }
 
+    /// A hosted checkout reported a transaction (by its reference, unsigned).
+    /// Ask the provider; record it only if the provider confirms it.
+    public async Task<VerifyResult> ConfirmAsync(IPaymentProvider provider, string providerRef, CancellationToken ct)
+    {
+        var notice = await provider.QueryAsync(providerRef, ct);
+        if (notice is null) return new(VerifyOutcome.Rejected, null, "The provider doesn't confirm this transaction yet.");
+        return await RecordAsync(provider, notice, ct);
+    }
+
     private async Task<VerifyResult> RecordAsync(IPaymentProvider provider, PaymentNotice n, CancellationToken ct)
     {
         if (await db.PaymentTransactions.AsNoTracking()
@@ -63,7 +72,9 @@ public partial class PaymentVerifier(AbroDbContext db, INotifier notifier, ILogg
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var driver = await FindDriverAsync(n.Recipient, ct);
+        var driver = provider.PaysDriverDirectly
+            ? await FindDriverAsync(n.Recipient, ct)
+            : await DriverOfOrderAsync(n.OrderRef, ct);
         var row = new PaymentTransaction
         {
             Provider = provider.Name, ProviderRef = n.ProviderRef, OrderRef = n.OrderRef?.Trim().ToUpperInvariant(),
@@ -187,6 +198,19 @@ public partial class PaymentVerifier(AbroDbContext db, INotifier notifier, ILogg
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return null;
+    }
+
+    /// For a gateway collecting into TravelMate's account: the driver of the
+    /// one running trip the seat reference names.
+    private async Task<Guid?> DriverOfOrderAsync(string? orderRef, CancellationToken ct)
+    {
+        var m = OrderRefPattern().Match(orderRef?.Trim().ToUpperInvariant() ?? "");
+        if (!m.Success) return null;
+        var prefix = m.Groups[1].Value.ToLowerInvariant();
+        var drivers = await db.DriverTrips
+            .Where(t => t.Status == "active" && t.Id.ToString().StartsWith(prefix))
+            .Select(t => t.DriverId).Distinct().Take(2).ToListAsync(ct);
+        return drivers.Count == 1 ? drivers[0] : null;
     }
 
     private async Task<Guid?> FindDriverAsync(string recipient, CancellationToken ct)

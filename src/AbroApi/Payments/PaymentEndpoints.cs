@@ -14,9 +14,14 @@ public static class PaymentEndpoints
     {
         services.AddScoped<PaymentVerifier>();
         services.AddSingleton<PaymentProviders>();
-        // The mock is for development only. A real provider (telebirr's
-        // merchant gateway, Chapa…) is registered here once its credentials
-        // are configured.
+        // Real providers first: with no Payments:Default, the first one
+        // registered takes new charges.
+        if (ChapaProvider.Configured(config))
+        {
+            services.AddHttpClient<ChapaProvider>(http => ChapaProvider.Configure(http, config));
+            services.AddTransient<IPaymentProvider>(sp => sp.GetRequiredService<ChapaProvider>());
+        }
+        // The mock is for development and test deployments only.
         if (env.IsDevelopment() || config.GetValue("Payments:Mock:Enabled", false))
         {
             services.AddSingleton<MockTelebirrProvider>();
@@ -47,6 +52,33 @@ public static class PaymentEndpoints
                 ? Results.Unauthorized()
                 : Results.Ok(new { outcome = result.Outcome.ToString().ToLowerInvariant() });
         }).AllowAnonymous().WithTags("Payments");
+
+        // Where a hosted checkout (Chapa) reports back once the passenger
+        // has paid. Nothing in the request is trusted: the verifier asks the
+        // provider about the transaction.
+        app.MapMethods("/api/v1/payments/return/{provider}", ["GET", "POST"], async (
+            string provider, HttpRequest req, PaymentProviders providers, PaymentVerifier verifier,
+            CancellationToken ct) =>
+        {
+            var p = providers.Get(provider);
+            if (p is null || p.PaysDriverDirectly) return Results.NotFound();
+            var txRef = req.Query["trx_ref"].FirstOrDefault() ?? req.Query["tx_ref"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(txRef)) return Results.BadRequest();
+            var result = await verifier.ConfirmAsync(p, txRef, ct);
+            return Results.Ok(new { outcome = result.Outcome.ToString().ToLowerInvariant() });
+        }).AllowAnonymous().WithTags("Payments");
+
+        // The page the checkout sends the passenger's browser to afterwards.
+        app.MapGet("/api/v1/payments/done", () => Results.Content("""
+            <!doctype html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>TravelMate</title></head>
+            <body style="margin:0;font-family:system-ui,sans-serif;background:#080D1C;color:#F1F5F9;
+              display:flex;min-height:100vh;align-items:center;justify-content:center;text-align:center">
+            <div style="padding:24px"><h1 style="font-size:24px">Payment sent</h1>
+            <p style="color:#9AA7C0">Go back to TravelMate. Your seat shows paid in a few seconds.</p></div>
+            </body></html>
+            """, "text/html")).AllowAnonymous().ExcludeFromDescription();
 
         // Only where the mock telebirr runs: Development, or a test deployment
         // that turned on Payments:Mock:Enabled. Never with real payments only.

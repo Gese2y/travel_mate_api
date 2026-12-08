@@ -12,7 +12,11 @@ public record PaymentNotice(
     string Raw);
 
 /// What to collect for one seat.
-public record ChargeSpec(string OrderRef, int Amount, string Recipient, string Title);
+/// What to collect for one seat. The payer is known when the passenger pays
+/// from the app; not when the driver shows a QR code.
+public record ChargeSpec(
+    string OrderRef, int Amount, string Recipient, string Title,
+    string? PayerName = null, string? PayerPhone = null);
 
 /// What the passenger scans or opens to pay one seat.
 public record ChargeRequest(string Provider, string OrderRef, int Amount, string QrContent, string? CheckoutUrl);
@@ -28,6 +32,12 @@ public interface IPaymentProvider
 
     /// The payment method the seat shows once paid: telebirr | bank.
     string Method { get; }
+
+    /// True when the payment lands in the driver's own account (telebirr
+    /// merchant QR), so the receiving account names the driver. False for a
+    /// gateway that collects into TravelMate's account (Chapa); then the
+    /// seat reference names the driver.
+    bool PaysDriverDirectly => true;
 
     /// Starts a payment for one seat. The order reference must travel with
     /// the payment so the callback can name the seat.
