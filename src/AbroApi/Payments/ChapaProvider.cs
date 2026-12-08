@@ -34,7 +34,7 @@ public partial class ChapaProvider(HttpClient http, IConfiguration config, ILogg
     {
         http.BaseAddress = new Uri(config["Payments:Chapa:BaseUrl"] is { Length: > 0 } u ? u : "https://api.chapa.co/");
         http.DefaultRequestHeaders.Authorization =
-            new AuthenticationHeaderValue("Bearer", config["Payments:Chapa:SecretKey"]);
+            new AuthenticationHeaderValue("Bearer", config["Payments:Chapa:SecretKey"]?.Trim());
         http.Timeout = TimeSpan.FromSeconds(30);
     }
 
@@ -83,7 +83,9 @@ public partial class ChapaProvider(HttpClient http, IConfiguration config, ILogg
         if (!res.IsSuccessStatusCode || string.IsNullOrEmpty(url))
         {
             log.LogWarning("Chapa initialize failed {Status}: {Body}", (int)res.StatusCode, Trim(body));
-            throw new PaymentProviderException("Chapa couldn't start the payment. Try again.");
+            throw new PaymentProviderException(ReasonOf(body) is { } why
+                ? $"Chapa couldn't start the payment: {why}"
+                : "Chapa couldn't start the payment. Try again.");
         }
         return new ChargeRequest(Name, spec.OrderRef, spec.Amount, url, url);
     }
@@ -146,6 +148,31 @@ public partial class ChapaProvider(HttpClient http, IConfiguration config, ILogg
             Encoding.ASCII.GetBytes(Convert.ToHexString(expected).ToLowerInvariant()));
 
     private static string Plain(string s) => NotPlain().Replace(s.Replace("→", "to"), "").Trim();
+
+    /// Chapa's own words for a refusal: "message" is a sentence, or an
+    /// object of field → errors, e.g. {"email":["validation.email"]}.
+    private static string? ReasonOf(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("message", out var m)) return null;
+            var text = m.ValueKind switch
+            {
+                JsonValueKind.String => m.GetString(),
+                JsonValueKind.Object => string.Join("; ", m.EnumerateObject().Select(p =>
+                    $"{p.Name}: {(p.Value.ValueKind == JsonValueKind.Array
+                        ? string.Join(", ", p.Value.EnumerateArray().Select(v => v.ToString()))
+                        : p.Value.ToString())}")),
+                _ => null,
+            };
+            return string.IsNullOrWhiteSpace(text) ? null : Trim(text.Trim());
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private static string Trim(string s) => s.Length > 500 ? s[..500] : s;
 
