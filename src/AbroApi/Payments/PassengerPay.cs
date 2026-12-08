@@ -17,11 +17,12 @@ public static partial class PassengerPay
     public static void MapPassengerPay(this IEndpointRouteBuilder app, IHostEnvironment env)
     {
         var g = app.MapGroup("/api/v1/pay").WithTags("Pay").RequireAuthorization();
+        var test = PaymentEndpoints.MockEnabled(app);
 
         g.MapGet("/{reference}", async (string reference, AbroDbContext db, CancellationToken ct) =>
         {
             var (seat, error) = await FindAsync(db, reference, ct);
-            return error ?? Results.Ok(await DtoAsync(db, seat!, ct));
+            return error ?? Results.Ok(await DtoAsync(db, seat!, test, ct));
         });
 
         g.MapPost("/{reference}", async (
@@ -34,8 +35,7 @@ public static partial class PassengerPay
             var provider = providers.Default;
             if (provider is null)
                 return ApiError.Result(503, "payments_unavailable", "Digital payments aren't set up yet.");
-            var account = await db.Users.Where(u => u.Id == seat.Trip.DriverId)
-                .Select(u => u.PayTelebirr).FirstAsync(ct);
+            var account = await PayeeAsync(db, seat.Trip.DriverId, provider is MockTelebirrProvider, ct);
             if (string.IsNullOrWhiteSpace(account))
                 return ApiError.Result(409, "no_account", "This driver can't take telebirr payments yet.");
             var charge = await provider.CreateChargeAsync(new ChargeSpec(
@@ -57,8 +57,7 @@ public static partial class PassengerPay
             if (error is not null) return error;
             var me = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub")!);
             var phone = await db.Users.Where(u => u.Id == me).Select(u => u.Phone).FirstOrDefaultAsync(ct);
-            var account = await db.Users.Where(u => u.Id == seat!.Trip.DriverId)
-                .Select(u => u.PayTelebirr).FirstAsync(ct);
+            var account = await PayeeAsync(db, seat!.Trip.DriverId, test: true, ct);
             var (body, signature) = mock.Simulate(
                 seat!.Reference, seat.Seat.Fare, account ?? "", Mask(phone), null, succeeded: true);
             var headers = new HeaderDictionary { ["X-Mock-Signature"] = signature };
@@ -91,7 +90,21 @@ public static partial class PassengerPay
         return (new Found(trip, seat, PaymentVerifier.OrderRef(trip.Id, number)), null);
     }
 
-    private static async Task<object> DtoAsync(AbroDbContext db, Found f, CancellationToken ct)
+    /// The driver's telebirr account. With test payments on (the mock
+    /// telebirr), a driver who hasn't set one yet gets their sign-in phone,
+    /// so seats can be paid before Pay details are filled in.
+    internal static async Task<string?> PayeeAsync(AbroDbContext db, Guid driverId, bool test, CancellationToken ct)
+    {
+        var driver = await db.Users.FirstAsync(u => u.Id == driverId, ct);
+        if (test && string.IsNullOrWhiteSpace(driver.PayTelebirr) && !string.IsNullOrWhiteSpace(driver.Phone))
+        {
+            driver.PayTelebirr = PaymentAccounts.Normalise(driver.Phone);
+            await db.SaveChangesAsync(ct);
+        }
+        return driver.PayTelebirr;
+    }
+
+    private static async Task<object> DtoAsync(AbroDbContext db, Found f, bool test, CancellationToken ct)
     {
         var driver = await db.Users.Where(u => u.Id == f.Trip.DriverId)
             .Select(u => new { u.FirstName, u.PayTelebirr }).FirstAsync(ct);
@@ -104,7 +117,7 @@ public static partial class PassengerPay
             Paid = SeatStatus.Settled(f.Seat.Status),
             // No name yet (profile unfinished): the app says "Your driver".
             DriverName = driver.FirstName is { Length: > 0 } n ? n : null, Plate = plate,
-            CanPay = !string.IsNullOrWhiteSpace(driver.PayTelebirr),
+            CanPay = test || !string.IsNullOrWhiteSpace(driver.PayTelebirr),
         };
     }
 

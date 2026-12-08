@@ -65,7 +65,7 @@ public static class PaymentEndpoints
                 .FirstOrDefaultAsync(t => t.Id == req.TripId && t.DriverId == me, ct);
             var seat = trip?.Seats.FirstOrDefault(s => s.Number == req.Seat);
             if (seat is null) return ApiError.Result(404, "not_found", "Seat not found.");
-            var account = await db.Users.Where(u => u.Id == me).Select(u => u.PayTelebirr).FirstAsync(ct);
+            var account = await PassengerPay.PayeeAsync(db, me, test: true, ct);
 
             var (body, signature) = mock.Simulate(
                 req.OrderRef ?? PaymentVerifier.OrderRef(trip!.Id, seat.Number),
